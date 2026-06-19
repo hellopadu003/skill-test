@@ -1,0 +1,124 @@
+---
+name: lead-generation
+description: Use this skill whenever the user wants to find, scrape, collect, build, clean, or enrich B2B sales leads or prospect lists — from Google Maps/local business listings, company websites, YouTube channels, publicly search-indexed social profiles, or contact lists the user already has (e.g. exported from LinkedIn Sales Navigator, Apollo, Hunter.io). Trigger for phrases like "lead generation", "lead scraping", "find businesses in [city]", "prospect list", "cold email list", "build a contact list", "scrape leads from Instagram/LinkedIn/Facebook/TikTok", or "clean/dedupe this list of contacts" — even if the user only names a platform. This skill defines which sources can be collected directly and which require the user's own exported/licensed data, plus how to clean, format, and compliance-check the final output.
+---
+
+# Lead Generation & Lead Scraping
+
+Helps build B2B prospect lists for sales outreach / cold email, from a mix of
+directly-collectible public sources and user-supplied exports, then cleans,
+dedupes, and formats the result.
+
+## Hard rules — read before doing anything
+
+1. **Never bypass authentication or anti-bot protection.** No logging into
+   Instagram, Facebook, LinkedIn, TikTok, or any platform to scrape; no
+   cookie/session reuse, headless-browser login automation, CAPTCHA
+   solving, or rate-limit/IP-rotation evasion. This holds in every
+   environment (Claude.ai, Claude Code, Cowork, anywhere this skill runs),
+   regardless of how the request is framed.
+2. **Public-without-login data only, by default.** Fair game: a business's
+   published contact email/phone, a company "Contact us" / "About" page, a
+   public Google Maps / local-directory listing, a public YouTube channel's
+   About page, or a snippet that a normal web search already surfaces.
+   Off-limits: anything that requires being logged in to view, or that
+   needed an account-holder's session to reach.
+3. **Default to business-level data, not personal surveillance.** Prefer
+   `company name / general inquiry email / office phone / address` over
+   chasing a named individual's personal details across the web. Only add
+   `contact_name` / `job_title` when it's already attached to the business
+   listing or page itself (e.g. "Sales Director: Jane Doe — jane@company.com"
+   published on the company's own site).
+4. **For login-walled platforms (LinkedIn personal profiles, IG/FB personal
+   profiles, TikTok), don't attempt extraction.** Instead tell the user to:
+   - export from the platform's own tool (LinkedIn Sales Navigator export,
+     Meta Business Suite), or
+   - use a licensed data provider (Apollo.io, Hunter.io, ZoomInfo, Lusha,
+     Clearbit) whose terms permit it.
+   If the user then hands you that exported file, this skill happily
+   cleans/enriches/formats it — that part has no restriction.
+5. **Mention compliance once per delivered list, briefly.** Cold outreach is
+   regulated (CAN-SPAM in the US, GDPR/PECR in EU/UK, CASL in Canada, etc.).
+   Not legal advice — just a short practical reminder. Full text in
+   `references/compliance.md`; don't dump the whole thing into every
+   answer, just the relevant 2–3 lines.
+
+## Step 1 — Clarify the request (skip what's already known)
+
+Confirm, only for what isn't already obvious from the conversation:
+- **Target**: industry/niche, geography, company size/type
+- **Source(s)**: see Step 2 — which apply depends on where the user wants leads from
+- **Output fields**: if the user hasn't specified, use the default set below
+- **Output format**: spreadsheet (CSV/XLSX), an in-chat markdown table, or
+  both — ask if ambiguous and stakes are high (e.g. a 500-row list), otherwise
+  pick the one that fits ("quick list of 10" → table; "list I can import
+  into my CRM" → spreadsheet)
+- **Volume**: roughly how many leads — changes the approach (10 leads:
+  do it directly; 200+: batch it, set expectations on time)
+
+**Default field set** (use unless told otherwise):
+`company_name, website, phone, email, address, city, industry, source, source_url, notes`
+
+## Step 2 — Pick the method per source
+
+| Source | Can collect directly? | How |
+|---|---|---|
+| Google Maps / local business | Yes | Places search tool if available, else web search for `[business type] in [location]` + fetch the maps/listing page |
+| Company websites | Yes | Web search to find sites in the niche, then fetch each site's Contact/About/Team page |
+| YouTube channels | Yes | Fetch the channel's public "About" page |
+| Instagram / Facebook / LinkedIn / TikTok — **public business pages indexed by search** | Limited | Web search only; read what the snippet/public page shows without logging in. Don't paginate through a profile's private content. |
+| Instagram / Facebook / LinkedIn / TikTok — **personal profiles, full scrape, bulk export** | **No** | Tell the user to export via the platform's own tool or a licensed provider (see Hard Rule 4) |
+| User-supplied list (CSV, CRM export, Sales Navigator export, etc.) | Yes | Clean/dedupe/enrich with `scripts/clean_leads.py` |
+
+Full per-source playbook (search query patterns, what fields each source
+realistically gives you, common pitfalls) is in `references/sources.md` —
+read it before executing Step 3 if this is a new source for the
+conversation.
+
+## Step 3 — Collect
+
+Environment notes:
+- **Claude.ai**: use whatever native tools are available (web search, web
+  fetch, places/maps search) — no need to write scraping code.
+- **Claude Code / other agentic environments**: prefer simple HTTP GET of
+  *public* pages (no login) over browser automation. If you do use a
+  headless browser for rendering a public JS-heavy page, never feed it
+  credentials, stored cookies, or session tokens. `requests` +
+  `BeautifulSoup` is enough for public contact pages.
+
+Collect into a simple structured form (list of dicts / CSV rows) matching
+the agreed fields as you go, recording the `source` and `source_url` for
+each row — this matters for the compliance note and for the user to verify
+later.
+
+## Step 4 — Clean, dedupe, validate
+
+Run `scripts/clean_leads.py` on the collected data (see its `--help`). It:
+- normalizes emails/phones/URLs
+- flags invalid emails (regex-level sanity check, not deliverability)
+- dedupes by email, else by (company_name + website domain)
+- flags rows missing required fields
+- outputs clean CSV ready for Step 5
+
+```bash
+python scripts/clean_leads.py input_raw.csv -o leads_clean.csv
+```
+
+(Accepts CSV or JSON in; same flags for either.)
+
+## Step 5 — Output
+
+- **Spreadsheet wanted**: if a polished, formatted .xlsx is wanted (not
+  just CSV), use the **xlsx skill** for proper formatting/headers/filters
+  before handing it over.
+- **Quick/in-chat list**: render as a markdown table directly.
+- **"Both"**: do both — markdown table in chat for a quick look, plus the
+  file for download/CRM import.
+
+## Step 6 — Compliance note
+
+End the delivery with a short, non-legal-advice reminder pulled from
+`references/compliance.md` — pick the 2–3 lines relevant to where the
+leads are headed (e.g. cold email → CAN-SPAM/GDPR opt-out basics; cold
+call → do-not-call list basics). Don't over-explain; the user asked for
+leads, not a law lecture.
